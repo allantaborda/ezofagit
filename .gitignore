@@ -1,0 +1,29 @@
+# Maven
+target/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Eclipse
+.classpath
+.project
+.settings/
+bin/
+
+# NetBeans
+nbproject/private/
+nb-configuration.xml
+
+# Visual Studio Code
+.vscode/
+
+# Operating systems
+Thumbs.db
+desktop.ini
+.DS_Store
+*~
+
+# Logs and crash reports of the Java virtual machine
+*.log
+hs_err_pid*
