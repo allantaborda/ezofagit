@@ -125,7 +125,8 @@ class GitCommand {
         return fullText();
     }
 
-    private String fullText() {
+    /** Returns everything that git wrote, even if the command failed. */
+    String fullText() {
         return (errors.trim() + "\n" + output.trim()).trim();
     }
 

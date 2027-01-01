@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class BranchOperationsTest extends GitTestCase {
@@ -67,9 +68,9 @@ class BranchOperationsTest extends GitTestCase {
         commitFile(repository, "b.txt", "1\n", "second");
         commitFile(repository, "b.txt", "2\n", "third");
         git(repository, "switch", "master");
-        assertEquals(2, operations.countExclusiveCommits(repository, "other"));
+        assertEquals(2, operations.countExclusiveCommits(repository, branch(repository, "other")));
         git(repository, "tag", "v1", "other");
-        assertEquals(0, operations.countExclusiveCommits(repository, "other"));
+        assertEquals(0, operations.countExclusiveCommits(repository, branch(repository, "other")));
         operations.delete(repository, "other");
         assertFalse(RepositoryBranches.read(repository).getBranches().contains(new Branch("other", false)));
     }
@@ -142,5 +143,70 @@ class BranchOperationsTest extends GitTestCase {
         git(repository, "switch", "master");
         commitFile(repository, "a.txt", "master\n", "master");
         return repository;
+    }
+
+    @Test
+    void renamesTheCurrentBranchAndTheOthers() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        git(repository, "branch", "other");
+        assertEquals(Texts.get("result.branch_renamed", "master", "main"),
+                operations.rename(repository, "master", "main"));
+        operations.rename(repository, "other", "feature/x");
+
+        RepositoryBranches branches = RepositoryBranches.read(repository);
+        assertEquals("main", branches.getCurrent());
+        assertEquals(List.of(new Branch("feature/x", false), new Branch("main", false)), branches.getBranches());
+    }
+
+    @Test
+    void renamingAPublishedBranchAllowsPublishingItAgain() throws IOException {
+        Path remote = createRemote("remote.git");
+        Path repository = cloneOf(remote, "repo");
+        String result = operations.rename(repository, "master", "main");
+        assertTrue(result.endsWith(Texts.get("notice.remote_not_renamed", "master")), result);
+
+        RepositoryBranches branches = RepositoryBranches.read(repository);
+        assertEquals("", branches.getRemoteName());
+        assertTrue(branches.hasSomethingToPush());
+        new Synchronization().publish(repository, "origin");
+        assertTrue(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/main"));
+        assertTrue(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/master"));
+    }
+
+    @Test
+    void renamingKeepsTrackingARemoteBranchWithAnotherName() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        git(repository, "branch", "feature", "--track", "origin/master");
+        operations.rename(repository, "feature", "topic");
+        assertEquals("origin/master", git(repository, "rev-parse", "--abbrev-ref", "topic@{upstream}"));
+    }
+
+    @Test
+    void refusesToRenameProtectedBranchesOrToReplaceAnother() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        git(repository, "branch", "other");
+        assertThrows(IOException.class, () -> operations.rename(repository, "other", "master"));
+        assertThrows(IOException.class, () -> operations.rename(repository, "other", "in valid"));
+
+        new BranchProtection().protect(repository, "master");
+        assertThrows(IOException.class, () -> new BranchOperations().rename(repository, "master", "main"));
+        assertEquals("master", RepositoryBranches.read(repository).getCurrent());
+    }
+
+    @Test
+    void countsTheCommitsThatExistOnlyInARemoteBranch() throws IOException {
+        Path remote = createRemote("remote.git");
+        Path colleague = cloneOf(remote, "colleague");
+        git(colleague, "switch", "--create", "feature");
+        commitFile(colleague, "b.txt", "1", "second");
+        git(colleague, "push", "origin", "feature");
+        Path repository = cloneOf(remote, "repo");
+        // Even if the remote's main branch is the one to be deleted.
+        git(repository, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature");
+
+        Branch feature = branch(repository, "origin/feature");
+        assertEquals(1, operations.countExclusiveCommits(repository, feature));
+        git(repository, "branch", "copy", "origin/feature", "--no-track");
+        assertEquals(0, operations.countExclusiveCommits(repository, feature));
     }
 }

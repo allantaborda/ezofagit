@@ -16,6 +16,8 @@ package com.allantaborda.ezofagit.business;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Operations on the local branches of a repository. */
 public class BranchOperations {
@@ -42,13 +44,38 @@ public class BranchOperations {
     }
 
     /**
+     * Renames the local branch. If it tracked a remote branch with the old name, stops tracking it: git would
+     * refuse to push to a branch with another name, and the remote one cannot be renamed.
+     */
+    public String rename(Path repository, String branch, String newName) throws IOException {
+        protection.requireUnprotected(repository, branch);
+        String remoteBranch = GitCommand.run(repository, "for-each-ref", "--format=%(upstream:remoteref)",
+                "refs/heads/" + branch).outputOrThrow().trim();
+        GitCommand.run(repository, "branch", "--move", "--", branch, newName).outputOrThrow();
+        String result = Texts.get("result.branch_renamed", branch, newName);
+        if (remoteBranch.equals("refs/heads/" + branch)) {
+            GitCommand.run(repository, "branch", "--unset-upstream", newName).outputOrThrow();
+            result += "\n" + Texts.get("notice.remote_not_renamed", branch);
+        }
+        return result;
+    }
+
+    /**
      * Counts the commits that exist only in the branch: they are not in any other branch, local or remote, nor
      * in tags.
      */
-    public int countExclusiveCommits(Path repository, String branch) throws IOException {
-        // --exclude only applies to the --branches that comes right after it.
-        String total = GitCommand.run(repository, "rev-list", "--count", "refs/heads/" + branch,
-                "--not", "--exclude=" + branch, "--branches", "--remotes", "--tags").outputOrThrow();
+    public int countExclusiveCommits(Path repository, Branch branch) throws IOException {
+        // --exclude only applies to the --branches or --remotes that comes right after it.
+        List<String> command = new ArrayList<>(List.of("rev-list", "--count"));
+        if (branch.isRemote()) {
+            // origin/HEAD is only another name for one of the branches, which may be this one.
+            command.addAll(List.of("refs/remotes/" + branch.getName(), "--not", "--branches",
+                    "--exclude=" + branch.getName(), "--exclude=*/HEAD", "--remotes", "--tags"));
+        } else {
+            command.addAll(List.of("refs/heads/" + branch.getName(), "--not",
+                    "--exclude=" + branch.getName(), "--branches", "--remotes", "--tags"));
+        }
+        String total = GitCommand.run(repository, command.toArray(new String[0])).outputOrThrow();
         return Integer.parseInt(total.trim());
     }
 

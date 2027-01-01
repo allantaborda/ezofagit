@@ -54,6 +54,19 @@ public class Differences {
                 .outputOrThrow();
     }
 
+    /** All the saved changes, staged or not, compared with the commit on which they were made. */
+    public String readStash(Path repository, Stash stash) throws IOException {
+        // A stash is a commit. Its first parent is the one on which the changes were made and the third, which
+        // may not exist, has only the new files.
+        String text = run(repository, stash.getHash() + "^1", stash.getHash(), "--");
+        String newFiles = stash.getHash() + "^3";
+        if (GitCommand.run(repository, "rev-parse", "--verify", "--quiet", newFiles).succeeded()) {
+            text += GitCommand.run(repository, "diff-tree", "--root", "--no-commit-id", "--patch", "-r",
+                    "--no-ext-diff", "--no-color", newFiles, "--").outputOrThrow();
+        }
+        return text;
+    }
+
     private static String[] withPaths(ChangedFile file, String... options) {
         List<String> arguments = new ArrayList<>(List.of(options));
         arguments.add("--");

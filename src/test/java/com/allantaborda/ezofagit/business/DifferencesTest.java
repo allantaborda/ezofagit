@@ -56,4 +56,25 @@ class DifferencesTest extends GitTestCase {
         assertTrue(text.contains("    second"));
         assertTrue(text.contains("-one") && text.contains("+two"));
     }
+
+    @Test
+    void showsStagedUnstagedAndNewFilesOfAStash() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        commitFile(repository, "b.txt", "one\n", "second");
+        Files.writeString(repository.resolve("a.txt"), "staged\n");
+        git(repository, "add", "a.txt");
+        Files.writeString(repository.resolve("b.txt"), "unstaged\n");
+        Files.writeString(repository.resolve("ação.txt"), "new\n");
+        StashOperations operations = new StashOperations();
+        operations.save(repository, "older");
+        Files.writeString(repository.resolve("a.txt"), "newer\n");
+        operations.save(repository, "");
+
+        String older = differences.readStash(repository, operations.list(repository).get(1));
+        assertTrue(older.contains("-one") && older.contains("+staged") && older.contains("+unstaged"), older);
+        assertTrue(older.contains("b/ação.txt") && older.contains("+new\n"), older);
+        // This one has no new files.
+        String newer = differences.readStash(repository, operations.list(repository).get(0));
+        assertTrue(newer.contains("+newer") && !newer.contains("b.txt"), newer);
+    }
 }

@@ -17,6 +17,7 @@ package com.allantaborda.ezofagit.business;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -80,5 +81,64 @@ class SynchronizationTest extends GitTestCase {
         assertEquals("team/a", synchronization.findRemote(repository, new Branch("team/a/master", true)));
         assertEquals("origin", synchronization.findRemote(repository, new Branch("origin/master", true)));
         assertNull(synchronization.findRemote(repository, new Branch("gone/master", true)));
+    }
+
+    @Test
+    void deletesOnlyTheChosenBranchFromTheRemote() throws IOException {
+        git(remote, "branch", "team/old");
+        git(remote, "branch", "other");
+        git(remote, "tag", "team/old"); // With the same name, it must be kept.
+        synchronization.updateBranches(repository, "origin");
+
+        synchronization.delete(repository, branch(repository, "origin/team/old"));
+        assertFalse(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/team/old"));
+        assertTrue(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/other"));
+        assertTrue(gitAccepts(remote, "rev-parse", "--verify", "refs/tags/team/old"));
+        assertFalse(RepositoryBranches.read(repository).getBranches().contains(new Branch("origin/team/old", true)));
+    }
+
+    @Test
+    void refusesToDeleteRemoteBranchesWithUnknownCommits() throws IOException {
+        git(remote, "branch", "feature");
+        synchronization.updateBranches(repository, "origin");
+        Path colleague = cloneOf(remote, "colleague");
+        git(colleague, "switch", "feature");
+        commitFile(colleague, "b.txt", "1", "unknown");
+        git(colleague, "push");
+
+        Branch feature = branch(repository, "origin/feature");
+        IOException refusal = assertThrows(IOException.class, () -> synchronization.delete(repository, feature));
+        assertEquals(Texts.get("reason.remote_changed"), refusal.getMessage());
+        assertEquals("unknown", lastMessage(remote, "feature"));
+        synchronization.updateBranches(repository, "origin");
+        synchronization.delete(repository, feature);
+        assertFalse(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/feature"));
+    }
+
+    @Test
+    void refusesToDeleteTheRemoteSideOfProtectedBranches() throws IOException {
+        git(remote, "branch", "same");
+        git(remote, "branch", "renamed");
+        synchronization.updateBranches(repository, "origin");
+        git(repository, "branch", "--no-track", "same");
+        git(repository, "branch", "local", "--track", "origin/renamed");
+        BranchProtection protection = new BranchProtection();
+        protection.protect(repository, "same");
+        protection.protect(repository, "local");
+
+        Synchronization current = new Synchronization();
+        for (String name : List.of("same", "renamed")) {
+            Branch branch = new Branch("origin/" + name, true);
+            assertThrows(IOException.class, () -> current.requireCanDelete(repository, branch));
+            assertThrows(IOException.class, () -> current.delete(repository, branch));
+            assertTrue(gitAccepts(remote, "rev-parse", "--verify", "refs/heads/" + name));
+        }
+    }
+
+    @Test
+    void refusesToDeleteFromARemoteThatIsNoLongerConfigured() throws IOException {
+        IOException refusal = assertThrows(IOException.class,
+                () -> synchronization.delete(repository, new Branch("gone/feature", true)));
+        assertEquals(Texts.get("reason.unknown_remote", "gone/feature"), refusal.getMessage());
     }
 }

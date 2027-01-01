@@ -40,11 +40,32 @@ public class StagingArea {
 
     /** Commits what is staged and returns the summary written by git. */
     public String commit(Path repository, String message) throws IOException {
+        requireCanCommit(repository, message);
+        return GitCommand.runWithInput(repository, message, "commit", "--file=-").outputOrThrow().trim();
+    }
+
+    /**
+     * Replaces the last commit with another one, which has the given message and also includes what is staged.
+     * Refuses if the commit has already been sent to a remote.
+     */
+    public String amend(Path repository, String message) throws IOException {
+        requireCanCommit(repository, message);
+        if (RepositoryBranches.isLastCommitPublished(repository)) {
+            throw new IOException(Texts.get("reason.already_published"));
+        }
+        return GitCommand.runWithInput(repository, message, "commit", "--amend", "--file=-").outputOrThrow().trim();
+    }
+
+    public String readLastMessage(Path repository) throws IOException {
+        return GitCommand.run(repository, "log", "-1", "--no-color", "--no-show-signature", "--encoding=UTF-8",
+                "--format=%B").outputOrThrow().stripTrailing();
+    }
+
+    private void requireCanCommit(Path repository, String message) throws IOException {
         if (message.isBlank()) {
             throw new IOException(Texts.get("reason.empty_message"));
         }
         protection.requireCurrentUnprotected(repository);
-        return GitCommand.runWithInput(repository, message, "commit", "--file=-").outputOrThrow().trim();
     }
 
     private static List<String> pathsOf(List<ChangedFile> files) {

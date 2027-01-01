@@ -18,7 +18,7 @@ import com.allantaborda.ezofagit.business.Texts;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Font;
-import java.awt.Frame;
+import java.awt.Window;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextPane;
@@ -40,7 +40,7 @@ class DifferencesWindow extends ReadOnlyWindow {
     private static final AttributeSet HUNK = style(new Color(0, 80, 170), false);
     private static final AttributeSet HEADER = style(Color.DARK_GRAY, true);
 
-    DifferencesWindow(Frame parent, String title, String diff) {
+    DifferencesWindow(Window parent, String title, String diff) {
         super(parent, title, createText(diff));
     }
 

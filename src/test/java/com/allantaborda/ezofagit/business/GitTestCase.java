@@ -90,7 +90,8 @@ abstract class GitTestCase {
     }
 
     Path cloneOf(Path remote, String name) throws IOException {
-        git(folder, "clone", remote.toString(), name);
+        // Must be set before the checkout, or the files would be created with the line breaks of the user's settings.
+        git(folder, "clone", "--config", "core.autocrlf=false", remote.toString(), name);
         return configure(folder.resolve(name));
     }
 

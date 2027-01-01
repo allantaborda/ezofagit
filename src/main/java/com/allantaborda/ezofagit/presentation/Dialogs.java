@@ -14,6 +14,7 @@
  */
 package com.allantaborda.ezofagit.presentation;
 
+import com.allantaborda.ezofagit.business.Branch;
 import com.allantaborda.ezofagit.business.ChangedFile;
 import com.allantaborda.ezofagit.business.ChangedFile.State;
 import com.allantaborda.ezofagit.business.GitTools;
@@ -21,10 +22,11 @@ import com.allantaborda.ezofagit.business.Settings;
 import com.allantaborda.ezofagit.business.Texts;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.nio.file.Path;
 import java.util.List;
-import java.util.Vector;
 import java.util.function.Function;
 import javax.swing.DefaultListCellRenderer;
+import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -34,8 +36,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 
 /** Dialogs for choosing from a list, typing a name and confirming operations that lose data. */
 final class Dialogs {
@@ -48,18 +48,21 @@ final class Dialogs {
 
     /**
      * Opens a list of options and waits for the choice. {@code suggested} is already selected, if it is in the
-     * list, and {@code label} defines how each option is shown.
+     * list, and {@code label} defines how each option is shown. {@code filterText} is the text in which the
+     * filter below the list searches; with null, there is no filter.
      *
      * @return the chosen option or null if the user cancels or closes the dialog
      */
     static <T> T choose(Component parent, String title, String text, List<T> options, T suggested,
-            Function<? super T, String> label) {
-        JList<T> list = new JList<>(new Vector<>(options));
+            Function<? super T, String> label, Function<? super T, String> filterText) {
+        DefaultListModel<T> model = new DefaultListModel<>();
+        model.addAll(options);
+        JList<T> list = new JList<>(model);
         list.setCellRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(JList<?> source, Object value, int index,
                     boolean selected, boolean focused) {
-                String optionText = label.apply(options.get(index));
+                String optionText = label.apply(model.get(index));
                 return super.getListCellRendererComponent(source, optionText, index, selected, focused);
             }
         });
@@ -72,40 +75,60 @@ final class Dialogs {
         list.addListSelectionListener(e -> ok.setEnabled(!list.isSelectionEmpty()));
         list.setSelectedValue(suggested, true);
 
-        return showOkCancel(parent, title, text, new JScrollPane(list), list, ok) ? list.getSelectedValue() : null;
+        JPanel content = new JPanel(new BorderLayout());
+        content.add(new JScrollPane(list), BorderLayout.CENTER);
+        if (filterText != null) {
+            JTextField filterField = new JTextField();
+            ListFilter.onTextChange(filterField, () -> {
+                T selected = list.getSelectedValue();
+                model.clear();
+                model.addAll(ListFilter.apply(options, filterField, filterText));
+                list.setSelectedValue(selected, true); // Keeps the selection if it is still in the list.
+            });
+            content.add(ListFilter.createPanel(new JLabel(Texts.get("label.filter")), filterField),
+                    BorderLayout.SOUTH);
+        }
+        return showOkCancel(parent, title, text, content, list, ok) ? list.getSelectedValue() : null;
     }
 
     /** Asks for a one-line text, such as a name; returns null if the user cancels or closes the dialog. */
     static String askForText(Component parent, String title, String text) {
-        JTextField field = new JTextField(40);
+        return askForText(parent, title, text, "");
+    }
+
+    /** Starts with the current text in the field and only accepts a different one. */
+    static String askForText(Component parent, String title, String text, String current) {
+        JTextField field = new JTextField(current, 40);
+        field.selectAll();
         JButton ok = new JButton(Texts.get("button.ok"));
         ok.setEnabled(false);
-        field.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                ok.setEnabled(!field.getText().isBlank());
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                insertUpdate(e);
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                insertUpdate(e);
-            }
-        });
+        ListFilter.onTextChange(field,
+                () -> ok.setEnabled(!field.getText().isBlank() && !field.getText().trim().equals(current)));
         return showOkCancel(parent, title, text, field, field, ok) ? field.getText().trim() : null;
     }
 
+    /** {@code inside} tells whether the folder already belongs to another repository. */
+    static boolean confirmRepositoryCreation(Component parent, Path folder, boolean inside) {
+        String text = Texts.get("dialog.create_repository.text", folder);
+        if (inside) {
+            text += "\n\n" + Texts.get("dialog.create_repository.inside");
+        }
+        return confirm(parent, "button.create_repository", text, "button.create_repository", "button.cancel");
+    }
+
     /** {@code lostCommits} is the number of commits that exist only in the branch. */
-    static boolean confirmDeletion(Component parent, String branch, int lostCommits) {
-        String text = Texts.get("dialog.delete_branch.text", branch);
+    static boolean confirmDeletion(Component parent, Branch branch, int lostCommits) {
+        String text = Texts.get(branch.isRemote() ? "dialog.delete_branch.remote" : "dialog.delete_branch.text",
+                branch.getName());
         if (lostCommits > 0) {
             text += "\n\n" + Texts.get("dialog.delete_branch.loss", lostCommits);
         }
         return confirm(parent, "button.delete_branch", text, "button.delete", "button.cancel");
+    }
+
+    static boolean confirmStashDeletion(Component parent, String description) {
+        return confirm(parent, "button.stash", Texts.get("dialog.delete_stash.text", description),
+                "button.delete", "button.cancel");
     }
 
     static boolean confirmProtection(Component parent, String branch) {

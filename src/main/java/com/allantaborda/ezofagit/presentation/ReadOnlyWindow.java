@@ -17,7 +17,7 @@ package com.allantaborda.ezofagit.presentation;
 import com.allantaborda.ezofagit.business.Texts;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
-import java.awt.Frame;
+import java.awt.Window;
 import java.awt.event.KeyEvent;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -29,7 +29,7 @@ import javax.swing.KeyStroke;
 /** Window that only shows some content, without blocking the main one. Closes with the Close button or Esc. */
 abstract class ReadOnlyWindow extends JDialog {
 
-    ReadOnlyWindow(Frame parent, String title, JScrollPane content) {
+    ReadOnlyWindow(Window parent, String title, JScrollPane content) {
         super(parent, title);
 
         JButton closeButton = new JButton(Texts.get("button.close"));

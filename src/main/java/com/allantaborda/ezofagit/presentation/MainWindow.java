@@ -25,12 +25,16 @@ import com.allantaborda.ezofagit.business.Differences;
 import com.allantaborda.ezofagit.business.Discard;
 import com.allantaborda.ezofagit.business.GitTools;
 import com.allantaborda.ezofagit.business.History;
+import com.allantaborda.ezofagit.business.IgnoredFiles;
 import com.allantaborda.ezofagit.business.OngoingOperation;
 import com.allantaborda.ezofagit.business.RepositoryBranches;
 import com.allantaborda.ezofagit.business.RepositoryChanges;
+import com.allantaborda.ezofagit.business.RepositoryCreation;
 import com.allantaborda.ezofagit.business.RepositoryList;
 import com.allantaborda.ezofagit.business.StagingArea;
 import com.allantaborda.ezofagit.business.Settings;
+import com.allantaborda.ezofagit.business.Stash;
+import com.allantaborda.ezofagit.business.StashOperations;
 import com.allantaborda.ezofagit.business.Synchronization;
 import com.allantaborda.ezofagit.business.Texts;
 import java.awt.BorderLayout;
@@ -39,12 +43,14 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.awt.Point;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -52,19 +58,22 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
@@ -72,8 +81,6 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 
 /** Main window of the Git client. */
 public class MainWindow extends JFrame {
@@ -81,14 +88,17 @@ public class MainWindow extends JFrame {
     private static final int GAP = 8;
 
     private final GitTools gitTools = new GitTools();
+    private final RepositoryCreation repositoryCreation = new RepositoryCreation();
     private final Cloning cloning = new Cloning();
     private final StagingArea stagingArea = new StagingArea();
     private final ConflictMarkers conflictMarkers = new ConflictMarkers();
     private final Differences differences = new Differences();
     private final History history = new History();
     private final Discard discard = new Discard();
+    private final IgnoredFiles ignoredFiles = new IgnoredFiles();
     private final Synchronization synchronization = new Synchronization();
     private final BranchOperations branchOperations = new BranchOperations();
+    private final StashOperations stashOperations = new StashOperations();
     private final BranchProtection branchProtection = new BranchProtection();
     private final RepositoryList repositoryList = new RepositoryList();
 
@@ -102,23 +112,40 @@ public class MainWindow extends JFrame {
 
     private final JList<String> repositoryListView = new JList<>(repositoryModel);
     private final JList<Branch> branchListView = new JList<>(branchModel);
-    private final JList<ChangedFile> unstagedListView = new JList<>(unstagedModel);
+    private final JList<ChangedFile> unstagedListView = new JList<>(unstagedModel) {
+        /** Called when the menu is about to open; selects the file under the mouse, if it is not selected yet. */
+        @Override
+        public Point getPopupLocation(MouseEvent e) {
+            int index = e != null ? locationToIndex(e.getPoint()) : -1;
+            if (index >= 0 && getCellBounds(index, index).contains(e.getPoint()) && !isSelectedIndex(index)) {
+                setSelectedIndex(index);
+            }
+            return super.getPopupLocation(e);
+        }
+    };
     private final JList<ChangedFile> stagedListView = new JList<>(stagedModel);
 
     private final JTextField repositoryFilterField = new JTextField();
     private final JTextField branchFilterField = new JTextField();
     private final JTextArea messageField = new JTextArea();
+    private final JCheckBox amendField = new JCheckBox();
     private final JTextArea terminalOutput = new JTextArea();
 
     private final JButton newRepositoryButton = createButton("button.new_repository");
     private final JButton cloneRepositoryButton = createButton("button.clone_repository");
     private final JButton removeRepositoryButton = createButton("button.remove_repository");
     private final JButton newBranchButton = createButton("button.new_branch");
+    private final JButton renameBranchButton = createButton("button.rename_branch");
     private final JButton deleteBranchButton = createButton("button.delete_branch");
     private final JButton protectButton = new JButton();
     private final JButton updateBranchesButton = createButton("button.update_branches");
     private final JButton historyButton = createButton("button.history");
+    private final JButton stashButton = createButton("button.stash");
+    private final JButton selectAllUnstagedButton = createButton("button.select_all");
+    private final JButton stageButton = createButton("button.add");
     private final JButton discardButton = createButton("button.discard");
+    private final JButton selectAllStagedButton = createButton("button.select_all");
+    private final JButton unstageButton = createButton("button.unstage");
     private final JButton statusButton = createButton("button.status");
     private final JButton pullButton = createButton("button.pull");
     private final JButton commitButton = new JButton();
@@ -127,6 +154,11 @@ public class MainWindow extends JFrame {
     private final JButton terminalButton = createButton("button.open_terminal", GitTools.getTerminalName());
     private final JButton gitkButton = createButton("button.gitk");
     private final JButton settingsButton = createButton("button.settings");
+
+    /** Message of the last commit, placed in the field to be corrected; null if the field only has the user's text. */
+    private String messageToAmend;
+
+    private final JMenuItem ignoreItem = new JMenuItem();
 
     private final JSplitPane centralPanels;
 
@@ -175,6 +207,10 @@ public class MainWindow extends JFrame {
     }
 
     private void showBranches(RepositoryBranches newBranches) {
+        if (branches == null || newBranches == null
+                || !Objects.equals(branches.getLastCommit(), newBranches.getLastCommit())) {
+            amendField.setSelected(false); // The choice was about another commit.
+        }
         branches = newBranches;
         filterBranches();
         applyRepositoryTexts();
@@ -283,6 +319,8 @@ public class MainWindow extends JFrame {
     private void showChanges(RepositoryChanges changes) {
         fill(unstagedModel, changes != null ? changes.getUnstaged() : Collections.emptyList());
         fill(stagedModel, changes != null ? changes.getStaged() : Collections.emptyList());
+        updateFileButtons();
+        updateCommitButton();
     }
 
     /** Only touches the list if something changed, to keep the selection and the scroll position. */
@@ -347,6 +385,13 @@ public class MainWindow extends JFrame {
         messageField.setLineWrap(true);
         messageField.setWrapStyleWord(true);
 
+        JPopupMenu unstagedMenu = new JPopupMenu();
+        unstagedMenu.add(ignoreItem);
+        unstagedListView.setComponentPopupMenu(unstagedMenu);
+        componentTexts.add(() -> ignoreItem.setText(Texts.get("button.ignore")));
+
+        componentTexts.add(() -> amendField.setText(Texts.get("label.amend")));
+
         terminalOutput.setEditable(false);
         terminalOutput.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
     }
@@ -357,18 +402,29 @@ public class MainWindow extends JFrame {
         removeRepositoryButton.addActionListener(e -> removeRepository());
         settingsButton.addActionListener(e -> changeSettings());
         commitButton.addActionListener(e -> commit());
+        amendField.addItemListener(e -> changeAmending());
         pullButton.addActionListener(e -> runCommand("pull", synchronization::pull));
         pushButton.addActionListener(e -> doPush());
         mergeButton.addActionListener(e -> doMerge());
         newBranchButton.addActionListener(e -> createBranch());
+        renameBranchButton.addActionListener(e -> renameBranch());
         deleteBranchButton.addActionListener(e -> deleteBranch());
         protectButton.addActionListener(e -> changeProtection());
-        branchListView.addListSelectionListener(e -> applyProtectButtonText());
+        branchListView.addListSelectionListener(e -> {
+            applyProtectButtonText();
+            updateRenameButton();
+        });
         updateBranchesButton.addActionListener(e -> updateRemoteBranches());
         historyButton.addActionListener(e -> showHistory());
+        stashButton.addActionListener(e -> showStashes());
+        selectAllUnstagedButton.addActionListener(e -> selectAll(unstagedListView));
+        stageButton.addActionListener(e -> moveFiles(unstagedListView.getSelectedValuesList(), true));
         discardButton.addActionListener(e -> discardChanges());
-        discardButton.setEnabled(false);
-        unstagedListView.addListSelectionListener(e -> updateDiscardButton());
+        ignoreItem.addActionListener(e -> ignoreFiles());
+        unstagedListView.addListSelectionListener(e -> updateFileButtons());
+        selectAllStagedButton.addActionListener(e -> selectAll(stagedListView));
+        unstageButton.addActionListener(e -> moveFiles(stagedListView.getSelectedValuesList(), false));
+        stagedListView.addListSelectionListener(e -> updateFileButtons());
         statusButton.addActionListener(e -> runCommand("status", RepositoryChanges::readStatus));
         removeRepositoryButton.setEnabled(false);
         repositoryListView.addListSelectionListener(e -> {
@@ -380,8 +436,9 @@ public class MainWindow extends JFrame {
                 refreshRepository(true);
             }
         });
-        onTextChange(repositoryFilterField, this::filterRepositories);
-        onTextChange(branchFilterField, this::filterBranches);
+        ListFilter.onTextChange(repositoryFilterField, this::filterRepositories);
+        ListFilter.onTextChange(branchFilterField, this::filterBranches);
+        ListFilter.onTextChange(messageField, this::updateCommitButton);
         onDoubleClick(branchListView, this::switchBranch);
         onDoubleClick(unstagedListView, file -> showDifferences(file, false));
         onDoubleClick(stagedListView, file -> showDifferences(file, true));
@@ -429,7 +486,7 @@ public class MainWindow extends JFrame {
         filteringRepositories = true;
         try {
             repositoryModel.clear();
-            repositoryModel.addAll(filter(repositories, repositoryFilterField, repository -> repository));
+            repositoryModel.addAll(ListFilter.apply(repositories, repositoryFilterField, repository -> repository));
             repositoryListView.setSelectedValue(currentRepository, true);
         } finally {
             filteringRepositories = false;
@@ -444,36 +501,9 @@ public class MainWindow extends JFrame {
         Branch selected = branchListView.getSelectedValue();
         branchModel.clear();
         if (branches != null) {
-            branchModel.addAll(filter(branches.getBranches(), branchFilterField, Branch::getName));
+            branchModel.addAll(ListFilter.apply(branches.getBranches(), branchFilterField, Branch::getName));
             branchListView.setSelectedValue(selected, true);
         }
-    }
-
-    /** Returns the items that contain the text of the field, ignoring case. */
-    private static <T> List<T> filter(List<T> items, JTextField field, Function<T, String> text) {
-        String searched = field.getText().trim().toLowerCase(Locale.ROOT);
-        List<T> found = new ArrayList<>(items);
-        found.removeIf(item -> !text.apply(item).toLowerCase(Locale.ROOT).contains(searched));
-        return found;
-    }
-
-    private static void onTextChange(JTextField field, Runnable action) {
-        field.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                action.run();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                action.run();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                // Only happens in fields with formatting.
-            }
-        });
     }
 
     /** The selected repository becomes the one that opens when the program starts. */
@@ -521,9 +551,27 @@ public class MainWindow extends JFrame {
 
     private void addRepository() {
         Path folder = chooseFolder("dialog.folder.title", "button.add");
-        if (folder != null) {
-            addRepository(folder);
+        if (folder == null) {
+            return;
         }
+        // A folder that does not exist is refused when adding it, instead of being offered to become a repository.
+        if (repositoryCreation.isRepository(folder) || !Files.isDirectory(folder)) {
+            addRepository(folder);
+        } else {
+            createRepository(folder);
+        }
+    }
+
+    /** Offers to create a repository in the folder, which is then added to the list. */
+    private void createRepository(Path folder) {
+        queryBeforeChange("error.create_repository", () -> repositoryCreation.isInsideRepository(folder), inside -> {
+            if (Dialogs.confirmRepositoryCreation(this, folder, inside)) {
+                changeRepository("error.create_repository", () -> {
+                    repositoryCreation.create(folder);
+                    return Texts.get("result.repository_created", folder);
+                }, () -> addRepository(folder));
+            }
+        });
     }
 
     private void addRepository(Path folder) {
@@ -570,6 +618,10 @@ public class MainWindow extends JFrame {
         }
     }
 
+    private static void selectAll(JList<ChangedFile> list) {
+        list.setSelectionInterval(0, list.getModel().getSize() - 1);
+    }
+
     /** Before staging, warns if any file still has conflict markers. */
     private void moveFiles(List<ChangedFile> files, boolean toStaged) {
         Path repository = Paths.get(currentRepository);
@@ -596,6 +648,15 @@ public class MainWindow extends JFrame {
         }, () -> { });
     }
 
+    private void ignoreFiles() {
+        Path repository = Paths.get(currentRepository);
+        List<ChangedFile> files = unstagedListView.getSelectedValuesList();
+        changeRepository("error.ignore", () -> {
+            ignoredFiles.ignore(repository, files);
+            return Texts.get("result.ignored", files.size());
+        }, () -> { });
+    }
+
     private void discardChanges() {
         Path repository = Paths.get(currentRepository);
         List<ChangedFile> files = unstagedListView.getSelectedValuesList();
@@ -613,6 +674,44 @@ public class MainWindow extends JFrame {
         }
     }
 
+    /** Lists the stashes and does what the user chooses: saves the current changes, restores or deletes a stash. */
+    private void showStashes() {
+        Path repository = Paths.get(currentRepository);
+        boolean hasChanges = !unstagedModel.isEmpty() || !stagedModel.isEmpty();
+        queryBeforeChange("error.list_stashes", () -> stashOperations.list(repository), stashes -> {
+            StashDialog dialog = StashDialog.open(this, stashes, hasChanges,
+                    (source, stash) -> showStash(repository, source, stash));
+            if (dialog.getAction() == null) {
+                return;
+            }
+            Stash selected = dialog.getSelected();
+            switch (dialog.getAction()) {
+                case SAVE:
+                    changeRepository("error.save_stash",
+                            () -> stashOperations.save(repository, dialog.getDescription()), () -> { });
+                    break;
+                case RESTORE:
+                    changeRepository("error.restore_stash",
+                            () -> stashOperations.restore(repository, selected), () -> { });
+                    break;
+                default:
+                    if (Dialogs.confirmStashDeletion(this, selected.getDescription())) {
+                        changeRepository("error.delete_stash",
+                                () -> stashOperations.delete(repository, selected), () -> { });
+                    }
+            }
+        });
+    }
+
+    /** The window belongs to the dialog, which would otherwise block it, and closes with it. */
+    private void showStash(Path repository, StashDialog dialog, Stash stash) {
+        fetch("error.read_stash", () -> differences.readStash(repository, stash), () -> { }, diff -> {
+            if (dialog.isShowing()) { // The user may have closed it during the read.
+                new DifferencesWindow(dialog, stash.getDescription(), diff).setVisible(true);
+            }
+        });
+    }
+
     /** During a rebase, git itself makes the commits, so the button is used to go on with it. */
     private void commit() {
         String repository = currentRepository;
@@ -625,8 +724,36 @@ public class MainWindow extends JFrame {
             return;
         }
         String message = messageField.getText();
-        changeRepository("error.commit", () -> stagingArea.commit(Paths.get(repository), message),
-                () -> messageField.setText(""));
+        boolean amend = amendField.isSelected();
+        changeRepository("error.commit",
+                () -> amend ? stagingArea.amend(Paths.get(repository), message)
+                        : stagingArea.commit(Paths.get(repository), message),
+                () -> {
+                    messageField.setText("");
+                    amendField.setSelected(false);
+                });
+    }
+
+    /**
+     * When the user chooses to correct the last commit, shows its message, unless there is already another one
+     * in the field. When the user gives up, removes it if it was not changed.
+     */
+    private void changeAmending() {
+        updateCommitButton();
+        if (!amendField.isSelected()) {
+            if (messageField.getText().equals(messageToAmend)) {
+                messageField.setText("");
+            }
+            messageToAmend = null;
+            return;
+        }
+        String repository = currentRepository;
+        fetch("error.read_commit", () -> stagingArea.readLastMessage(Paths.get(repository)), () -> { }, message -> {
+            if (amendField.isSelected() && repository.equals(currentRepository) && messageField.getText().isBlank()) {
+                messageField.setText(message);
+                messageToAmend = messageField.getText();
+            }
+        });
     }
 
     /**
@@ -702,7 +829,7 @@ public class MainWindow extends JFrame {
     private String chooseRemote(String title, String text, List<String> remotes, String suggested) {
         return remotes.size() == 1 ? remotes.get(0)
                 : Dialogs.choose(this, Texts.get(title), Texts.get(text), remotes, suggested,
-                        remoteName -> remoteName);
+                        remoteName -> remoteName, null);
     }
 
     /** Fetches information needed before a change, without allowing another change in the meantime. */
@@ -748,6 +875,18 @@ public class MainWindow extends JFrame {
         }
     }
 
+    /** The button is only enabled with a local branch selected. */
+    private void renameBranch() {
+        Path repository = Paths.get(currentRepository);
+        String branch = branchListView.getSelectedValue().getName();
+        String newName = Dialogs.askForText(this, Texts.get("button.rename_branch"),
+                Texts.get("dialog.rename_branch.text", branch), branch);
+        if (newName != null) {
+            changeRepository("error.rename_branch",
+                    () -> branchOperations.rename(repository, branch, newName), () -> { });
+        }
+    }
+
     private static String labelOf(Branch branch) {
         if (branch.isRemote()) {
             return Texts.get("branch.remote", branch.getName());
@@ -755,11 +894,29 @@ public class MainWindow extends JFrame {
         return branch.isProtected() ? Texts.get("branch.protected", branch.getName()) : branch.getName();
     }
 
+    /** Commits to push and to pull, as in " ↑2 ↓1"; empty if there are none. */
+    private static String indicatorOf(Branch branch) {
+        return (branch.getCommitsToPush() > 0 ? " ↑" + branch.getCommitsToPush() : "")
+                + (branch.getCommitsToPull() > 0 ? " ↓" + branch.getCommitsToPull() : "");
+    }
+
+    /** Explains the indicator; null if there is none. */
+    private static String indicatorToolTipOf(Branch branch) {
+        List<String> parts = new ArrayList<>();
+        if (branch.getCommitsToPush() > 0) {
+            parts.add(Texts.get("branch.to_push", branch.getCommitsToPush()));
+        }
+        if (branch.getCommitsToPull() > 0) {
+            parts.add(Texts.get("branch.to_pull", branch.getCommitsToPull()));
+        }
+        return parts.isEmpty() ? null : String.join("; ", parts);
+    }
+
     private boolean isCurrent(Branch branch) {
         return !branch.isRemote() && branch.getName().equals(branches.getCurrent());
     }
 
-    private static <T> void onDoubleClick(JList<T> list, Consumer<T> action) {
+    static <T> void onDoubleClick(JList<T> list, Consumer<T> action) {
         list.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -834,7 +991,7 @@ public class MainWindow extends JFrame {
         }
         String branch = selected.getName();
         if (selected.isRemote()) {
-            writeToTerminal(Texts.get("notice.remote_branch", branch));
+            deleteRemoteBranch(Paths.get(repository), selected);
             return;
         }
         if (isCurrent(selected)) {
@@ -847,12 +1004,25 @@ public class MainWindow extends JFrame {
         }
         Path folder = Paths.get(repository);
         queryBeforeChange("error.check_branch",
-                () -> branchOperations.countExclusiveCommits(folder, branch), lostCommits -> {
-                    if (Dialogs.confirmDeletion(this, branch, lostCommits)) {
+                () -> branchOperations.countExclusiveCommits(folder, selected), lostCommits -> {
+                    if (Dialogs.confirmDeletion(this, selected, lostCommits)) {
                         changeRepository("error.delete_branch",
                                 () -> branchOperations.delete(folder, branch), () -> { });
                     }
                 });
+    }
+
+    /** Checks whether the branch can be deleted before asking for confirmation. */
+    private void deleteRemoteBranch(Path repository, Branch branch) {
+        queryBeforeChange("error.delete_branch", () -> {
+            synchronization.requireCanDelete(repository, branch);
+            return branchOperations.countExclusiveCommits(repository, branch);
+        }, lostCommits -> {
+            if (Dialogs.confirmDeletion(this, branch, lostCommits)) {
+                writeToTerminal(Texts.get("progress.delete_remote_branch", branch.getName()));
+                changeRepository("error.delete_branch", () -> synchronization.delete(repository, branch), () -> { });
+            }
+        });
     }
 
     /** Protects the selected branch or, if it is already protected, removes the protection. */
@@ -914,7 +1084,7 @@ public class MainWindow extends JFrame {
         }
         Branch branch = Dialogs.choose(this, Texts.get("button.merge"),
                 Texts.get("dialog.merge.text", current), mergeable, branchListView.getSelectedValue(),
-                MainWindow::labelOf);
+                MainWindow::labelOf, Branch::getName);
         if (branch == null) {
             return;
         }
@@ -949,8 +1119,57 @@ public class MainWindow extends JFrame {
         }.execute();
     }
 
-    private void updateDiscardButton() {
-        discardButton.setEnabled(!changingRepository && !unstagedListView.isSelectionEmpty());
+    /** Enables the buttons below the file lists according to the files in them and to the selected ones. */
+    private void updateFileButtons() {
+        boolean unstagedSelected = !changingRepository && !unstagedListView.isSelectionEmpty();
+        selectAllUnstagedButton.setEnabled(!unstagedModel.isEmpty());
+        stageButton.setEnabled(unstagedSelected);
+        discardButton.setEnabled(unstagedSelected);
+        boolean canIgnore = ignoredFiles.canIgnore(unstagedListView.getSelectedValuesList());
+        ignoreItem.setEnabled(unstagedSelected && canIgnore);
+        ignoreItem.setToolTipText(unstagedSelected && !canIgnore ? Texts.get("notice.only_new_ignored") : null);
+        selectAllStagedButton.setEnabled(!stagedModel.isEmpty());
+        unstageButton.setEnabled(!changingRepository && !stagedListView.isSelectionEmpty());
+    }
+
+    /** Only local branches can be renamed, and not the protected ones, whose protection depends on the name. */
+    private void updateRenameButton() {
+        Branch selected = branchListView.getSelectedValue();
+        boolean isProtected = selected != null && selected.isProtected();
+        renameBranchButton.setEnabled(!changingRepository && selected != null && !selected.isRemote() && !isProtected);
+        renameBranchButton.setToolTipText(isProtected ? Texts.get("reason.protected", selected.getName()) : null);
+    }
+
+    private void updateAmendField() {
+        boolean canAmend = branches != null && branches.canAmend();
+        if (!canAmend) {
+            amendField.setSelected(false);
+        }
+        amendField.setEnabled(!changingRepository && canAmend);
+        amendField.setToolTipText(canAmend ? null : Texts.get("notice.amend_unavailable"));
+    }
+
+    private void updateCommitButton() {
+        // Continuing a rebase does not need a message, and git itself checks whether there is something to commit.
+        // The last commit can be corrected just to change its message.
+        boolean ready = isRebasing()
+                || (amendField.isSelected() || hasSomethingToCommit()) && !messageField.getText().isBlank();
+        enableIfUnprotected(commitButton, !changingRepository && ready, isCurrentProtected());
+    }
+
+    private boolean hasSomethingToCommit() {
+        if (!stagedModel.isEmpty()) {
+            return true;
+        }
+        // If the conflicts were resolved by keeping the current version of the files, nothing is staged, but the
+        // merge still has to be finished with a commit.
+        return branches != null && branches.getOngoingOperation() == OngoingOperation.MERGE
+                && Collections.list(unstagedModel.elements()).stream()
+                        .noneMatch(file -> file.getState() == ChangedFile.State.IN_CONFLICT);
+    }
+
+    private boolean isCurrentProtected() {
+        return branches != null && branches.isCurrentProtected();
     }
 
     private void setChangingRepository(boolean changing) {
@@ -958,30 +1177,34 @@ public class MainWindow extends JFrame {
         updateButtons();
     }
 
-    /** Enables the buttons according to the ongoing operation and to the protection of the current branch. */
+    /** Enables the buttons according to the ongoing operation and to the state of the current branch. */
     private void updateButtons() {
         boolean idle = !changingRepository;
+        newRepositoryButton.setEnabled(idle);
         cloneRepositoryButton.setEnabled(idle);
-        pullButton.setEnabled(idle);
+        pullButton.setEnabled(idle && branches != null && !branches.getRemoteName().isEmpty());
         newBranchButton.setEnabled(idle);
+        updateRenameButton();
         deleteBranchButton.setEnabled(idle);
         protectButton.setEnabled(idle);
         updateBranchesButton.setEnabled(idle);
+        stashButton.setEnabled(idle && branches != null);
         statusButton.setEnabled(idle);
         settingsButton.setEnabled(idle);
         messageField.setEditable(idle);
-        updateDiscardButton();
+        updateFileButtons();
+        updateAmendField();
+        updateCommitButton();
 
         // Aborting a merge or rebase returns the branch to what it was, so it is still allowed.
-        boolean isProtected = branches != null && branches.isCurrentProtected();
+        boolean isProtected = isCurrentProtected();
         boolean aborting = branches != null && branches.getOngoingOperation() != OngoingOperation.NONE;
-        enableIfUnprotected(commitButton, idle, isProtected);
-        enableIfUnprotected(pushButton, idle, isProtected);
+        enableIfUnprotected(pushButton, idle && branches != null && branches.hasSomethingToPush(), isProtected);
         enableIfUnprotected(mergeButton, idle, isProtected && !aborting);
     }
 
-    private static void enableIfUnprotected(JButton button, boolean idle, boolean isProtected) {
-        button.setEnabled(idle && !isProtected);
+    private static void enableIfUnprotected(JButton button, boolean available, boolean isProtected) {
+        button.setEnabled(available && !isProtected);
         button.setToolTipText(isProtected ? Texts.get("notice.current_protected") : null);
     }
 
@@ -1020,20 +1243,23 @@ public class MainWindow extends JFrame {
                 withButtons(withFilter(withTitle("panel.repositories", repositoryListView, 180), repositoryFilterField),
                         createBar(newRepositoryButton, cloneRepositoryButton, removeRepositoryButton)),
                 withButtons(withFilter(withTitle("panel.branches", branchListView, 160), branchFilterField),
-                        createBar(newBranchButton, deleteBranchButton, protectButton),
-                        createBar(updateBranchesButton, historyButton)),
+                        createBar(newBranchButton, renameBranchButton, deleteBranchButton),
+                        createBar(protectButton, updateBranchesButton, historyButton, stashButton)),
                 0.6);
     }
 
     /** Unstaged files, staged files and commit message. */
     private JComponent createRightPanel() {
+        JComponent messagePanel = withTitle("panel.message", messageField, 130);
+        messagePanel.add(amendField, BorderLayout.SOUTH);
         JSplitPane stagedAndMessage = split(JSplitPane.VERTICAL_SPLIT,
-                withTitle("panel.staged", stagedListView, 135),
-                withTitle("panel.message", messageField, 130),
+                withButtons(withTitle("panel.staged", stagedListView, 135),
+                        createBar(selectAllStagedButton, unstageButton)),
+                messagePanel,
                 0.5);
         return split(JSplitPane.VERTICAL_SPLIT,
                 withButtons(withTitle("panel.unstaged", unstagedListView, 135),
-                        createBar(discardButton)),
+                        createBar(selectAllUnstagedButton, stageButton, discardButton)),
                 stagedAndMessage,
                 1.0 / 3);
     }
@@ -1075,13 +1301,8 @@ public class MainWindow extends JFrame {
     /** Places the filter field and its label below the list, inside the titled panel. */
     private JComponent withFilter(JComponent panel, JTextField field) {
         JLabel label = new JLabel();
-        label.setLabelFor(field);
         componentTexts.add(() -> label.setText(Texts.get("label.filter")));
-        JPanel filterPanel = new JPanel(new BorderLayout(GAP, 0));
-        filterPanel.setBorder(BorderFactory.createEmptyBorder(GAP / 2, GAP / 2, 0, 0));
-        filterPanel.add(label, BorderLayout.WEST);
-        filterPanel.add(field, BorderLayout.CENTER);
-        panel.add(filterPanel, BorderLayout.SOUTH);
+        panel.add(ListFilter.createPanel(label, field), BorderLayout.SOUTH);
         panel.setMinimumSize(new Dimension(200, 90));
         return panel;
     }
@@ -1106,13 +1327,14 @@ public class MainWindow extends JFrame {
         return splitPane;
     }
 
-    /** Shows the current branch in bold and identifies the remote ones. */
+    /** Shows the current branch in bold, identifies the remote ones and tells how many commits are out of sync. */
     private class BranchRenderer extends DefaultListCellRenderer {
         @Override
         public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                 boolean selected, boolean focused) {
             Branch branch = (Branch) value;
-            super.getListCellRendererComponent(list, labelOf(branch), index, selected, focused);
+            super.getListCellRendererComponent(list, labelOf(branch) + indicatorOf(branch), index, selected, focused);
+            setToolTipText(indicatorToolTipOf(branch));
             if (branches != null && isCurrent(branch)) {
                 setFont(getFont().deriveFont(Font.BOLD));
             }

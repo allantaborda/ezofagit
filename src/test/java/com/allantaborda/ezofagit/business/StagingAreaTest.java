@@ -72,4 +72,41 @@ class StagingAreaTest extends GitTestCase {
         Path repository = createRepository("repo");
         assertThrows(IOException.class, () -> area.commit(repository, " \n "));
     }
+
+    @Test
+    void amendReplacesTheLastCommit() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        commitFile(repository, "b.txt", "1", "secnod\n\ndetails");
+        assertEquals("secnod\n\ndetails", area.readLastMessage(repository));
+
+        Files.writeString(repository.resolve("forgotten.txt"), "1");
+        area.add(repository, unstaged(repository));
+        area.amend(repository, "second \"fixed\"");
+        assertEquals("2", git(repository, "rev-list", "--count", "HEAD"));
+        assertEquals("second \"fixed\"", area.readLastMessage(repository));
+        assertEquals("b.txt\nforgotten.txt", git(repository, "diff", "--name-only", "HEAD~1", "HEAD"));
+    }
+
+    @Test
+    void amendCanChangeOnlyTheMessage() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        area.amend(repository, "renamed");
+        assertEquals("renamed", lastMessage(repository, "HEAD"));
+        assertEquals("1", git(repository, "rev-list", "--count", "HEAD"));
+    }
+
+    @Test
+    void amendRefusesCommitsAlreadySent() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        assertThrows(IOException.class, () -> area.amend(repository, "renamed"));
+        assertEquals("first", lastMessage(repository, "HEAD"));
+    }
+
+    @Test
+    void amendRefusesProtectedBranches() throws IOException {
+        Path repository = createRepositoryWithCommit("repo");
+        new BranchProtection().protect(repository, "master");
+        assertThrows(IOException.class, () -> new StagingArea().amend(repository, "renamed"));
+        assertEquals("first", lastMessage(repository, "HEAD"));
+    }
 }

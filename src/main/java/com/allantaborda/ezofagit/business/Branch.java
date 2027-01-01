@@ -20,15 +20,19 @@ public class Branch {
     private final String name;
     private final boolean remote;
     private final boolean isProtected;
+    private final int commitsToPush;
+    private final int commitsToPull;
 
     Branch(String name, boolean remote) {
-        this(name, remote, false);
+        this(name, remote, false, 0, 0);
     }
 
-    Branch(String name, boolean remote, boolean isProtected) {
+    Branch(String name, boolean remote, boolean isProtected, int commitsToPush, int commitsToPull) {
         this.name = name;
         this.remote = remote;
         this.isProtected = isProtected;
+        this.commitsToPush = commitsToPush;
+        this.commitsToPull = commitsToPull;
     }
 
     public String getName() {
@@ -44,7 +48,20 @@ public class Branch {
         return isProtected;
     }
 
-    /** Protection is not part of the identity: the branch is the same before and after being protected. */
+    /** Commits that the tracked remote branch does not have; zero if the branch does not track any. */
+    public int getCommitsToPush() {
+        return commitsToPush;
+    }
+
+    /**
+     * Commits that only the tracked remote branch has, as known since the last communication with the remote;
+     * zero if the branch does not track any.
+     */
+    public int getCommitsToPull() {
+        return commitsToPull;
+    }
+
+    /** Only the name identifies the branch: it is the same after being protected or receiving commits. */
     @Override
     public boolean equals(Object other) {
         return other instanceof Branch && name.equals(((Branch) other).name) && remote == ((Branch) other).remote;

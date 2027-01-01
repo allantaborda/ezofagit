@@ -68,4 +68,99 @@ class RepositoryBranchesTest extends GitTestCase {
         assertTrue(branches.hasProtectedOnlyInThisProgram());
         assertFalse(branch(repository, "other").isProtected());
     }
+
+    @Test
+    void hasSomethingToPushOnlyWithNewCommits() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        assertFalse(RepositoryBranches.read(repository).hasSomethingToPush());
+        commitFile(repository, "a.txt", "two\n", "second");
+        assertTrue(RepositoryBranches.read(repository).hasSomethingToPush());
+        new Synchronization().push(repository);
+        assertFalse(RepositoryBranches.read(repository).hasSomethingToPush());
+    }
+
+    @Test
+    void unpublishedBranchesCanBePushedIfThereIsARemote() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        git(repository, "switch", "--no-track", "--create", "feature");
+        RepositoryBranches branches = RepositoryBranches.read(repository);
+        assertEquals("", branches.getRemoteName());
+        assertTrue(branches.hasSomethingToPush());
+
+        assertFalse(RepositoryBranches.read(createRepositoryWithCommit("local")).hasSomethingToPush());
+    }
+
+    @Test
+    void branchesDeletedFromTheRemoteCanBePushedAgain() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        git(repository, "update-ref", "-d", "refs/remotes/origin/master");
+        assertTrue(RepositoryBranches.read(repository).hasSomethingToPush());
+    }
+
+    @Test
+    void cloneOfAnEmptyRepositoryHasARemoteButNothingToPush() throws IOException {
+        git(folder, "init", "--bare", "--initial-branch=master", "empty.git");
+        RepositoryBranches branches = RepositoryBranches.read(cloneOf(folder.resolve("empty.git"), "repo"));
+        assertEquals("origin", branches.getRemoteName());
+        assertFalse(branches.hasSomethingToPush());
+    }
+
+    @Test
+    void onlyCommitsNotSentCanBeAmended() throws IOException {
+        Path repository = cloneOf(createRemote("remote.git"), "repo");
+        assertFalse(RepositoryBranches.read(repository).canAmend());
+
+        commitFile(repository, "a.txt", "two\n", "second");
+        RepositoryBranches branches = RepositoryBranches.read(repository);
+        assertTrue(branches.canAmend());
+        assertEquals(git(repository, "rev-parse", "HEAD"), branches.getLastCommit());
+
+        new BranchProtection().protect(repository, "master");
+        assertFalse(RepositoryBranches.read(repository).canAmend());
+    }
+
+    @Test
+    void thereIsNothingToAmendWithoutCommitsOrDuringAMerge() throws IOException {
+        Path repository = createRepository("repo");
+        assertFalse(RepositoryBranches.read(repository).canAmend());
+
+        commitFile(repository, "a.txt", "one\n", "first");
+        git(repository, "switch", "--create", "other");
+        commitFile(repository, "a.txt", "two\n", "second");
+        git(repository, "switch", "master");
+        commitFile(repository, "a.txt", "three\n", "third");
+        assertTrue(RepositoryBranches.read(repository).canAmend());
+        assertFalse(gitAccepts(repository, "merge", "other"));
+        assertFalse(RepositoryBranches.read(repository).canAmend());
+    }
+
+    @Test
+    void countsTheCommitsToPushAndToPull() throws IOException {
+        Path remote = createRemote("remote.git");
+        Path repository = cloneOf(remote, "repo");
+        assertCommits(0, 0, branch(repository, "master"));
+
+        Path colleague = cloneOf(remote, "colleague");
+        commitFile(colleague, "b.txt", "1", "theirs");
+        git(colleague, "push");
+        commitFile(repository, "c.txt", "1", "mine");
+        commitFile(repository, "c.txt", "2", "mine again");
+        // What the colleague sent is only known after an update.
+        assertCommits(2, 0, branch(repository, "master"));
+        new Synchronization().updateBranches(repository, "origin");
+        git(repository, "switch", "--no-track", "--create", "unpublished");
+        assertCommits(2, 1, branch(repository, "master"));
+        assertCommits(0, 0, branch(repository, "unpublished"));
+
+        git(repository, "branch", "behind", "master~2");
+        git(repository, "branch", "--set-upstream-to=origin/master", "behind");
+        assertCommits(0, 1, branch(repository, "behind"));
+        git(repository, "update-ref", "-d", "refs/remotes/origin/master");
+        assertCommits(0, 0, branch(repository, "master"));
+    }
+
+    private static void assertCommits(int toPush, int toPull, Branch branch) {
+        assertEquals(toPush, branch.getCommitsToPush());
+        assertEquals(toPull, branch.getCommitsToPull());
+    }
 }

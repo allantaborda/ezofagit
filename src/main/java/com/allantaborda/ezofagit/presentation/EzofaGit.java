@@ -23,7 +23,7 @@ import javax.swing.UIManager;
 public final class EzofaGit {
 
     public static final String NAME = "EzofaGit";
-    public static final String VERSION = "0.1";
+    public static final String VERSION = "0.2";
     static final String CREATOR = "Allan Taborda dos Santos";
     static final String AI_MODEL = "Claude Opus 5.6";
     static final String PROJECT_URL = "https://github.com/allantaborda/ezofagit";
